@@ -3,10 +3,11 @@
 // Haru from github.com/Live2D/CubismWebSamples, Free Material License) and optionally a local Cubism Core.
 //   LIVE2D_MODEL_DIR  folder with one *.model3.json (required, else the test is skipped)
 //   LIVE2D_CORE       local live2dcubismcore.min.js (optional; default: the official Live2D CDN, needs network)
-//   LIVE2D_EXPRESSION model expression id to map 'smile' onto (optional; default: the model's first expression)
+//   LIVE2D_EXPRESSION model expression id to map 'smile' onto (optional; default: 'smile' if it has one, else its first)
 // Covers: npm-module mount, model + motion + expression, drag/click reactions, console API, fallback to sprites
 // (bad model, bad core), and the hot-load loader with renderer 'live2d' (runtime from script tags) vs. default
-// sprites (no Live2D request at all). Run: npm run build:loader && npm run test:live2d
+// sprites (no Live2D request at all), and the parameter values the Core gets with an expression on (E).
+// Run: npm run build:loader && npm run test:live2d
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { createServer } from 'vite';
@@ -24,7 +25,8 @@ if (!modelFile) {
  process.exit(2);
 }
 const model3 = JSON.parse(readFileSync(join(modelDir, modelFile), 'utf8'));
-const firstExpr = (model3.FileReferences?.Expressions ?? [])[0]?.Name;
+const exprs = model3.FileReferences?.Expressions ?? [];
+const firstExpr = (exprs.find((e) => e.Name === 'smile') ?? exprs[0])?.Name;
 const smileId = process.env.LIVE2D_EXPRESSION || firstExpr || null;
 const CANDIDATES = [
  process.env.CHROME_PATH,
@@ -260,6 +262,91 @@ try {
  check('D hot-load default fetches nothing Live2D', l2dReq.length === 0, l2dReq.join(' | '));
  await page.close();
  }
+ }
+
+ // E. Expression against the shared pose: parameter values at the moment the Core computes the model (coreModel.update),
+ // at idle, with the real expression manager. Values, not pixels, so an unrigged parameter counts too.
+ if (!smileId) console.log('SKIP E expression values (the model has no expressions)');
+ else {
+ const file = model3.FileReferences.Expressions.find((e) => e.Name === smileId)?.File;
+ const own = file ? JSON.parse(readFileSync(join(modelDir, file), 'utf8')).Parameters ?? [] : [];
+ const { page, log } = await newPage();
+ await page.goto(url + 'blank', { waitUntil: 'networkidle0' });
+ const r = await page.evaluate(async (dir, model, coreUrl, smileId) => {
+ const [{ Live2DPuppet }, { Engine }, { neutralPose, PARAMS }] = await Promise.all(['live2d', 'engine', 'types'].map((f) => import(dir + f + '.ts')));
+ const p = new Live2DPuppet({ model, coreUrl, map: { expressions: { smile: smileId, sad: 'e2e-multiply', angry: 'e2e-overwrite', blush: 'e2e-add', neutral: 'e2e-none' }, motions: {} } });
+ p.element.style.cssText = 'width:300px;height:450px';
+ document.body.appendChild(p.element);
+ await p.init();
+ const im = p.model.internalModel;
+ const em = im.motionManager.expressionManager;
+ // One expression per blend type, built by the library itself, so the check does not depend on the model.
+ const P = (Id, Value, Blend) => ({ Id, Value, Blend });
+ for (const [Name, Parameters] of Object.entries({
+ 'e2e-add': [P('ParamBrowLY', 0.5, 'Add'), P('ParamEyeLOpen', 0.2, 'Add'), P('ParamMouthOpenY', 0.2, 'Add')],
+ 'e2e-multiply': [P('ParamEyeLOpen', 0.5, 'Multiply')],
+ 'e2e-overwrite': [P('ParamBrowLY', -0.5, 'Overwrite'), P('ParamEyeLOpen', 0.6, 'Overwrite'), P('ParamMouthOpenY', 0.3, 'Overwrite')],
+ })) {
+ em.expressions[em.definitions.length] = em.createExpression({ FadeInTime: 0.2, FadeOutTime: 0.2, Parameters });
+ em.definitions.push({ Name, File: '' });
+ }
+ let frame = null;
+ let onFrame = null;
+ const update = im.coreModel.update;
+ im.coreModel.update = function () {
+ frame = Object.fromEntries(PARAMS.map((id) => [id, Math.round(this.getParameterValueById(id) * 1000) / 1000]));
+ onFrame?.(frame);
+ return update.apply(this, arguments);
+ };
+ const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+ const at = async (expression, over, ms) => { p.render({ ...neutralPose(), ...over }, expression); await wait(ms); return frame; };
+ const blink = { ParamEyeLOpen: 0, ParamEyeROpen: 0 };
+ const out = { plain: await at('neutral', {}, 300), smile: await at('smile', {}, 1600) };
+ out.cleared = await at('neutral', {}, 1600);
+ out.again = await at('smile', {}, 1600);
+ for (const [name, e] of [['add', 'blush'], ['multiply', 'sad'], ['overwrite', 'angry']]) {
+ out[name] = await at(e, {}, 1600);
+ out[name + 'Blink'] = await at(e, blink, 200);
+ out[name + 'Talk'] = await at(e, { ParamMouthOpenY: 0.6 }, 200);
+ }
+ // The real engine on top: one blink (at 2 s) and a spoken line while the expression is on.
+ const engine = new Engine(p, { random: () => 0 });
+ engine.act({ expression: 'smile', duration: 9000 });
+ engine.say('x'.repeat(60));
+ const seen = { eyeMin: 9, eyeMax: -9, mouthMin: 9, mouthMax: -9 };
+ const t0 = performance.now();
+ onFrame = (f) => {
+ if (performance.now() - t0 < 1500) return;
+ seen.eyeMin = Math.min(seen.eyeMin, f.ParamEyeLOpen); seen.eyeMax = Math.max(seen.eyeMax, f.ParamEyeLOpen);
+ seen.mouthMin = Math.min(seen.mouthMin, f.ParamMouthOpenY); seen.mouthMax = Math.max(seen.mouthMax, f.ParamMouthOpenY);
+ };
+ while (performance.now() - t0 < 4000) { engine.tick(performance.now() - t0); await new Promise((res) => requestAnimationFrame(res)); }
+ p.destroy();
+ return { ...out, seen };
+ }, '/@fs/' + root.split(String.fromCharCode(92)).join('/') + '/src/', MODEL, CORE_URL, smileId);
+ const near = (a, b) => Math.abs(a - b) < 0.011;
+ const pick = (f, ...ids) => ids.map((id) => id.slice(5) + '=' + f[id]).join(' ');
+ const EBM = ['ParamBrowLY', 'ParamEyeLOpen', 'ParamMouthOpenY'];
+ const shared = own.filter((q) => q.Id in r.plain && !near(q.Value, q.Blend === 'Multiply' ? 1 : q.Blend === 'Overwrite' ? r.plain[q.Id] : 0));
+ const ids = shared.map((q) => q.Id);
+ console.log('INFO E neutral: ' + pick(r.plain, ...ids) + ' | ' + smileId + ': ' + pick(r.smile, ...ids));
+ for (const n of ['add', 'multiply', 'overwrite']) console.log('INFO E ' + n + ': ' + [n, n + 'Blink', n + 'Talk'].map((k) => pick(r[k], ...EBM)).join(' | '));
+ console.log('INFO E engine with ' + smileId + ': ' + JSON.stringify(r.seen));
+ const moved = (f) => shared.length > 0 && shared.every((q) => Math.sign(f[q.Id] - r.plain[q.Id]) === Math.sign(q.Blend === 'Multiply' ? q.Value - 1 : q.Blend === 'Overwrite' ? q.Value - r.plain[q.Id] : q.Value));
+ if (!shared.length) console.log('SKIP E model expression ' + smileId + ' (changes no shared parameter)');
+ else {
+ check('E the model expression "' + smileId + '" reaches the Core at idle', moved(r.smile), JSON.stringify(r.smile));
+ check('E neutral without a model expression clears it, and it can be shown again', ids.every((id) => near(r.cleared[id], r.plain[id])) && moved(r.again), JSON.stringify([r.cleared, r.again]));
+ }
+ const is = (f, brow, eye, mouth) => near(f.ParamBrowLY, brow) && near(f.ParamEyeLOpen, eye) && near(f.ParamMouthOpenY, mouth);
+ check('E Add blends over the pose', is(r.add, 0.5, r.add.ParamEyeLOpen, 0.2) && r.add.ParamEyeLOpen >= 1, JSON.stringify(r.add));
+ check('E Multiply blends over the pose', is(r.multiply, 0, 0.5, 0), JSON.stringify(r.multiply));
+ check('E Overwrite wins over the pose', is(r.overwrite, -0.5, 0.6, 0.3), JSON.stringify(r.overwrite));
+ check('E a blink closes the eyes under every blend', ['add', 'multiply', 'overwrite'].every((n) => near(r[n + 'Blink'].ParamEyeLOpen, 0)), JSON.stringify([r.addBlink, r.multiplyBlink, r.overwriteBlink]));
+ check('E lip-sync opens the mouth under every blend', near(r.addTalk.ParamMouthOpenY, 0.8) && near(r.multiplyTalk.ParamMouthOpenY, 0.6) && near(r.overwriteTalk.ParamMouthOpenY, 0.6), JSON.stringify([r.addTalk, r.multiplyTalk, r.overwriteTalk]));
+ check('E engine blink and speech still move the model', r.seen.eyeMin < 0.4 && r.seen.eyeMax > r.seen.eyeMin + 0.4 && r.seen.mouthMax - r.seen.mouthMin > 0.2, JSON.stringify(r.seen));
+ check('E no page errors', log.errors.length === 0, log.errors.join(' | '));
+ await page.close();
  }
 } finally {
  await browser.close();

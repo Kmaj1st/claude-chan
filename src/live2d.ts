@@ -103,7 +103,56 @@ export function deviceScale(): number {
  return typeof r === 'number' && r >= 1 ? Math.min(r, 2) : 1;
 }
 
-type CoreModel = { setParameterValueById(id: string, v: number): void; getParameterValueById?(id: string): number };
+type CoreModel = { setParameterValueById(id: string, v: number, weight?: number): void; getParameterValueById?(id: string): number };
+
+// pixi-live2d-display adds the model expression to the parameters early in its update; the shared pose is written last
+// (beforeModelUpdate) and would erase it. So the blend calls of the expression are recorded in every frame, with their
+// current fade weight, and repeated on top of the pose for the parameters that the pose has overwritten.
+const BLENDS = ['addParameterValueById', 'multiplyParameterValueById', 'setParameterValueById'] as const;
+type Blend = (typeof BLENDS)[number];
+type BlendModel = Record<Blend, (id: string, value: number, weight?: number) => void>;
+export type ExpressionWrite = { blend: Blend; id: string; value: number; weight: number };
+type ExpressionManager = {
+ update(core: BlendModel, now: number): boolean;
+ getExpressionIndex(name: string): number;
+ resetExpression(): void;
+ reserveExpressionIndex: number;
+ currentExpression: unknown;
+ defaultExpression: unknown;
+};
+
+/** Wraps manager.update(); the returned array always holds the expression writes of the latest frame. */
+export function recordExpressionWrites(manager: Pick<ExpressionManager, 'update'>): ExpressionWrite[] {
+ const writes: ExpressionWrite[] = [];
+ const update = manager.update;
+ let source: BlendModel | null = null;
+ let recorder: BlendModel | null = null;
+ manager.update = (core, now) => {
+  writes.length = 0;
+  if (!recorder || source !== core) {
+   source = core;
+   recorder = Object.create(core) as BlendModel;
+   for (const blend of BLENDS) {
+    recorder[blend] = (id, value, weight = 1) => {
+     writes.push({ blend, id, value, weight });
+     core[blend](id, value, weight);
+    };
+   }
+  }
+  return update.call(manager, recorder, now);
+ };
+ return writes;
+}
+
+/**
+ * Value to repeat over the pose. Blink and lip-sync stay alive under any expression: what it adds to or sets for an eye
+ * is scaled by how far the pose has the eye open, and an overwritten mouth still opens as far as the speech needs.
+ */
+export function expressionValue(w: ExpressionWrite, pose: Pose): number {
+ if ((w.id === 'ParamEyeLOpen' || w.id === 'ParamEyeROpen') && w.blend !== 'multiplyParameterValueById') return w.value * pose[w.id];
+ if (w.id === 'ParamMouthOpenY' && w.blend === 'setParameterValueById') return Math.max(w.value, pose.ParamMouthOpenY);
+ return w.value;
+}
 
 // Whole-body stand-in for a model whose moc has no body deformers (the sprite-based model, docs/ART-PIPELINE.md
 // section 11): its motions animate ParamAngle*, ParamBodyAngle* and ParamBreath, but nothing is bound to them, so the
@@ -139,6 +188,7 @@ export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise
 // While an authored model motion plays, only these shared params are written each frame (gaze, blink, lip-sync),
 // so the motion's own head/body animation stays visible.
 const DURING_MOTION: ReadonlySet<string> = new Set(['ParamEyeLOpen', 'ParamEyeROpen', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamMouthOpenY']);
+const ALWAYS: ReadonlySet<string> = new Set(PARAMS);
 
 export class Live2DPuppet implements Puppet {
  readonly kind = 'live2d' as const;
@@ -191,14 +241,17 @@ export class Live2DPuppet implements Puppet {
  // Apply the shared pose right before each model update so it wins over built-in idle motions.
  model.internalModel.on('beforeModelUpdate', () => this.apply());
  this.model = model;
+ // Absent when the model has no expressions.
+ this.expressions = (model.internalModel as unknown as { motionManager?: { expressionManager?: ExpressionManager } }).motionManager?.expressionManager ?? null;
+ if (this.expressions) this.expressionWrites = recordExpressionWrites(this.expressions);
  await this.loadMotionMap();
  if (this.opts.map?.wholeBody ?? this.fileWholeBody) this.enableWholeBody();
  // render() may have run before the model loaded: apply the pending expression now.
- if (this.lastExpression) {
- const pending = (this.opts.map?.expressions ?? this.fileExpressions)?.[this.lastExpression] ?? this.lastExpression;
- this.callExpression(model, pending).catch(() => { /* unknown id */ });
+ if (this.lastExpression) this.showExpression(model, this.lastExpression);
  }
- }
+
+ private expressions: ExpressionManager | null = null;
+ private expressionWrites: readonly ExpressionWrite[] = [];
 
  // Optional motions.json next to the model3.json (docs/ART-PIPELINE.md section 7). Without it no preset motions play.
  private motionMap: Record<string, { group: string; index: number }> | undefined;
@@ -225,9 +278,9 @@ export class Live2DPuppet implements Puppet {
  const l = this.layout;
  const pose = this.pose;
  if (!m || !l || !pose) return;
- // An authored model motion writes the parameters itself; otherwise they are the shared procedural pose.
+ // The core holds the final values: the authored motion or the shared pose, each with the expression on top.
  const read = (id: (typeof WHOLE_BODY_PARAMS)[number]): number =>
-  (this.authoredMotion && typeof core.getParameterValueById === 'function' ? core.getParameterValueById(id) : pose[id]);
+  (typeof core.getParameterValueById === 'function' ? core.getParameterValueById(id) : pose[id]);
  const values = Object.fromEntries(WHOLE_BODY_PARAMS.map((id) => [id, read(id)])) as Record<(typeof WHOLE_BODY_PARAMS)[number], number>;
  const t = wholeBodyTransform(values, this.opts.reducedMotion === true);
  m.rotation = t.rotation * Math.PI / 180;
@@ -281,9 +334,25 @@ export class Live2DPuppet implements Puppet {
  this.pose = pose;
  if (expression !== this.lastExpression) {
  this.lastExpression = expression;
- const id = (this.opts.map?.expressions ?? this.fileExpressions)?.[expression] ?? expression;
- if (this.model) this.callExpression(this.model, id).catch(() => { /* unknown expression id: keep current face */ });
+ if (this.model) this.showExpression(this.model, expression);
  }
+ }
+
+ private showExpression(model: NonNullable<Live2DPuppet['model']>, expression: Expression): void {
+ const id = (this.opts.map?.expressions ?? this.fileExpressions)?.[expression] ?? expression;
+ const manager = this.expressions;
+ const known = !!manager && manager.getExpressionIndex(id) >= 0;
+ // Drop an earlier expression whose file is still loading, else it would replace this newer choice when it arrives.
+ if (manager && (known || expression === 'neutral')) manager.reserveExpressionIndex = -1;
+ if (manager && !known && expression === 'neutral') {
+ // The model has no neutral expression: fade the last one out. resetExpression() alone keeps currentExpression, and
+ // the library would then ignore a request for that same expression.
+ manager.currentExpression = manager.defaultExpression;
+ manager.resetExpression();
+ delete this.element.dataset.l2dExpression;
+ return;
+ }
+ this.callExpression(model, id).catch(() => { /* unknown expression id: keep current face */ });
  }
 
  // A synchronous throw from expression() becomes a rejection, so callers keep the current face.
@@ -301,9 +370,11 @@ export class Live2DPuppet implements Puppet {
  private apply(): void {
  const core = this.model?.internalModel.coreModel as unknown as CoreModel | undefined;
  if (!core || !this.pose) return;
- for (const id of PARAMS) {
- if (this.authoredMotion && !DURING_MOTION.has(id)) continue;
- core.setParameterValueById(id, this.pose[id]);
+ const owned = this.authoredMotion ? DURING_MOTION : ALWAYS;
+ for (const id of PARAMS) if (owned.has(id)) core.setParameterValueById(id, this.pose[id]);
+ // Every other parameter still has the expression from the library's own update: repeating it there would double it.
+ for (const w of this.expressionWrites) {
+ if (owned.has(w.id)) (core as unknown as BlendModel)[w.blend](w.id, expressionValue(w, this.pose), w.weight);
  }
  if (this.wholeBody) this.applyWholeBody(core);
  }
