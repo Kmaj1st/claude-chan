@@ -1,6 +1,6 @@
 # Claude-chan: character sheet
 
-Original character, inspired by the general elements of a cafe-maid personification of Claude. No third-party art is used or traced.
+Original character, inspired by the general elements of a cafe-maid personification of Claude. This sheet is the design of the code-drawn figure, the placeholder PSD and a future layered model; no third-party art is used or traced for it. The default sprites are not drawn from it: they are third-party fan art under MIT ([NOTICE.md](../assets/chars/NOTICE.md)).
 
 ## Look
 - Long orange hair, waist length, soft side bangs
@@ -28,7 +28,7 @@ Polite, warm and attentive, with a light teasing streak. Eager to help, a little
 - Short, friendly sentences; polite register
 - Occasional teasing, never mean: "Oh? Did you forget again?"
 - At most one emoticon per message; no walls of text
-- Bubble text is capped at 280 characters
+- The tools accept at most 280 characters per bubble
 
 ## Mood and expression mapping
 | Mood | Default expression |

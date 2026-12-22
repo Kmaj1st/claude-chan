@@ -10,7 +10,7 @@ An embeddable anime-style mascot for web UIs, driven by AI tool calls. Claude-ch
 
 ## Features
 
-- **Full version = sprites (default):** 21 MIT-licensed anime poses and 15 motions, cross-faded. **Simplified version = a code-drawn stand-in** that appears only if the sprites cannot be loaded, or when you ask for it (`simplified: true` in the hot-load loader, `renderer: 'procedural'` when mounting). It has fewer expressions/poses and no real art: no hand-drawn poses (idea, giggle, cheer, typing, explain, away, ...), no sprite cross-fades, only a plain figure that tilts, blinks and moves brows, mouth and arms. The console warns `claude-chan: sprites could not be loaded from <url>; showing the SIMPLIFIED code-drawn version`, and `claudeChan.renderer` / `claudeChan.isSimplified` / `claudeChan.help()` tell which one is showing.
+- **Full version = sprites (default):** 21 MIT-licensed anime poses and 15 motions, cross-faded. **Simplified version = a code-drawn stand-in** that appears only if the sprites cannot be loaded, or when you ask for it (`simplified: true` in the hot-load loader, `renderer: 'procedural'` when mounting). It has no real art, only a plain figure that tilts, blinks and moves brows, mouth and arms. `claudeChan.renderer` tells which one is showing.
 - Optional Live2D renderer (Cubism 4/5 models) loaded only when chosen; falls back to sprites.
 - Drag anywhere with mouse, touch or pen; keyboard movement; the spot is remembered per site. `dock` is `free` (default) or `fixed-default`.
 - Driven by tool calls: an MCP server, a local WebSocket hub, a postMessage bridge, or plain text markers such as `[motion:wave]`.
@@ -38,7 +38,7 @@ await cc.ready;
 cc.act({ motion: 'wave', expression: 'smile', say: 'Hello!' });
 ```
 
-The package is not published to npm yet; build it with `npm run build` and import `dist/claude-chan.js`. Full options and framework notes: [docs/API.md](docs/API.md), [docs/INTEGRATION.md](docs/INTEGRATION.md).
+The package is not on npm; the npm package named `claude-chan` is a different project, so do not install that one. Build this repository with `npm run build` and import `dist/claude-chan.js`. All options: [docs/API.md](docs/API.md). Install paths, React, Vue and SSR: [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
 ### b) Hot-load onto any page
 
@@ -48,7 +48,7 @@ The hot-load files are hosted on GitHub Pages. The installer at https://kmaj1st.
 document.head.append(Object.assign(document.createElement('script'),{src:'https://kmaj1st.github.io/claude-chan/hotload/loader.js'}))
 ```
 
-To work offline or on a local change, run `npm run serve:loader` (serves http://127.0.0.1:5179) and use `http://127.0.0.1:5179/hotload/loader.js` instead. Once this repository is public, jsDelivr works too: `https://cdn.jsdelivr.net/gh/Kmaj1st/claude-chan@main/hotload/loader.js`. To remove a hot-loaded mascot, run `claudeChan.unload()`.
+To work offline or on a local change, run `npm run serve:loader` (serves http://127.0.0.1:5179) and use `http://127.0.0.1:5179/hotload/loader.js` instead. jsDelivr works too: `https://cdn.jsdelivr.net/gh/Kmaj1st/claude-chan@main/hotload/loader.js`. To remove a hot-loaded mascot, run `claudeChan.unload()`.
 
 <!-- SCREENSHOT: docs/images/hot-load.png — mascot hot-loaded on a third-party site, 1200x700 -->
 
@@ -68,19 +68,21 @@ Drag the mascot anywhere; a short press is still a click. Arrow keys move it aft
 
 <!-- SCREENSHOT: docs/images/drag.png — mascot being dragged (lifted and tilted), 800x600 -->
 
+## Motions, expressions and moods
+
 Motions (stable names): idle, wave, nod, shake_head, think, happy, surprised, bow, cheer, sleepy, typing, tea_serve, pout, wink, point.
 
 Expressions: neutral, smile, sad, angry, blush, surprised.
 
 Moods: neutral, happy, sad, angry, shy, sleepy, thinking. Agent states: idle, listening, thinking, working, waiting, speaking, success, error, sleeping (`applyState(cc, 'thinking')` or `el.setState('thinking')`).
 
-Speech bubbles use `textContent` only, never `innerHTML`, and are capped at 280 characters. Motion respects `prefers-reduced-motion`.
+Speech bubbles use `textContent` only, never `innerHTML`. The tools accept at most 280 characters per bubble. Motion respects `prefers-reduced-motion`.
 
 <!-- SCREENSHOT: docs/images/bubble.png — speech bubble, 600x400 -->
 
 ## API and commands
 
-Controller: `act`, `say`, `setMood`, `setState`, `lookAt`, `stop`, `lipSync`, `getPosition`, `setPosition`, `resetPosition`, `hide`, `show`, `toggle`, `setDock`, `relayout`, `on`, `destroy`, `ready`. Details: [docs/API.md](docs/API.md).
+`ClaudeChan.mount()` returns a controller (`act`, `say`, `setMood`, `lookAt`, `lipSync`, `setPosition`, `on`, `destroy`, ...); the full contract is [docs/API.md](docs/API.md).
 
 Console commands (type `claudeChan.help()` to list them):
 
@@ -102,7 +104,7 @@ Tools for agents: `claude_chan_act`, `claude_chan_say`, `claude_chan_set_mood`, 
 | MCP server (stdio or streamable HTTP) | Claude Code and other MCP clients | [docs/MCP.md](docs/MCP.md) |
 | Local WebSocket hub (`connectHub`) | A local page receives the MCP calls | [docs/MCP.md](docs/MCP.md) |
 | postMessage bridge | A page inside an iframe, or a parent frame | [docs/API.md](docs/API.md) |
-| Text markers such as `[motion:wave]` | Models without tool calls | `src/markers.ts` |
+| Text markers such as `[motion:wave]` | Models without tool calls | [docs/API.md](docs/API.md#text-markers) |
 | JSON schema `schema/claude_chan_act.json` | Any tool-calling LLM API | `schema/` |
 
 ## MCP setup
@@ -123,7 +125,7 @@ Add it to your `.mcp.json` and connect the page with `connectHub(controller, { t
 
 ## Real Live2D model
 
-Set `renderer` to `live2d` and `model` to a `.model3.json` URL. The Cubism Core loads from the official Live2D CDN unless you set `core-url` to a self-hosted copy; it is never bundled ([docs/LICENSES.md](docs/LICENSES.md)). pixi.js and pixi-live2d-display load only for Live2D. If anything fails to load she falls back to sprites. Hot-load: `claudeChanConfig = { renderer: 'live2d', model: '…' }`. Export steps from Cubism Editor and the folder layout: [docs/LIVE2D.md](docs/LIVE2D.md).
+Set `renderer` to `live2d` and `model` to a `.model3.json` URL. The Cubism Core loads from the official Live2D CDN unless you set `core-url` to a self-hosted copy; it is never bundled ([docs/LICENSES.md](docs/LICENSES.md)). pixi.js and pixi-live2d-display load only for Live2D. If anything fails to load she falls back to sprites. Hot-load: `claudeChanConfig = { renderer: 'live2d' }`. A first model, cut from the sprites, is in `assets/live2d/claude-chan/`; so far only its eyes and mouth are rigged. Export steps from Cubism Editor and the folder layout: [docs/LIVE2D.md](docs/LIVE2D.md).
 
 ```html
 <claude-chan renderer="live2d" model="/live2d/claude-chan/claude-chan.model3.json"></claude-chan>
@@ -133,17 +135,17 @@ Validate a model folder with `npm run check:model -- <folder>`. Artist brief: [d
 
 ## Use inside another app
 
-Claude-chan is built to be embedded in host apps, for example inside the HAPI web app (a private host app).
+Claude-chan is built to be embedded in host apps, for example next to a chat bar.
 
-<!-- SCREENSHOT: docs/images/hapi-chan.png — mascot inside the HAPI web app, 1200x700 -->
+<!-- SCREENSHOT: docs/images/host-app.png — mascot inside a host app, 1200x700 -->
 
-See [docs/INTEGRATION.md](docs/INTEGRATION.md) for packaging, a home slot next to your own UI, and SSR notes.
+See [docs/INTEGRATION.md](docs/INTEGRATION.md) for packaging, a home slot next to your own UI, and React, Vue and SSR notes.
 
 ## Credits and licence
 
 - Code: MIT, see [LICENSE](LICENSE).
 - Sprites in `assets/chars` are derived from [Chaosnap/Claude_Overdose](https://github.com/Chaosnap/Claude_Overdose) (MIT, copyright Yuki); see [assets/chars/NOTICE.md](assets/chars/NOTICE.md). The song "INTERNET OVERDOSE", the game NEEDY GIRL OVERDOSE and the "Claude" trademark are not covered and not included.
-- The Live2D Cubism Core is not bundled. No Live2D model is committed.
+- The Live2D Cubism Core is not bundled. The Live2D model in `assets/live2d/claude-chan` is built from the same sprites, so the same notice applies to its texture.
 - Everything else: [docs/LICENSES.md](docs/LICENSES.md).
 
 ## Contributing

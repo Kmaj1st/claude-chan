@@ -10,7 +10,7 @@ Claude-chan has three renderers. They share one engine, one public API and the s
 
 `sprite` and `procedural` are older names for `sprites` and `simplified` and still work. `renderer: 'auto'` (the npm default) picks Live2D when `model` is set.
 
-**Never without a mascot:** if the Core, the runtime or the model cannot load (404, CSP, no WebGL, 20 s timeout), the console shows `claude-chan: Live2D model failed to load, showing the sprite version instead.` and the sprites take over in the same box. `claudeChan.renderer` then reports `sprites`. `renderer: 'live2d'` without a model URL warns and shows sprites too.
+**Never without a mascot:** if the Core, the runtime or the model cannot load (404, CSP, no WebGL, or the model takes longer than 20 s), the console shows `claude-chan: Live2D model failed to load, showing the sprite version instead.` and the sprites take over in the same box. `claudeChan.renderer` then reports `sprites`. `renderer: 'live2d'` without a model URL warns and shows sprites too.
 
 ## Turn it on
 
@@ -30,7 +30,7 @@ pixi.js and pixi-live2d-display are imported with `import()`, so the bundler put
 
 Web component: `<claude-chan renderer="live2d" model="/assets/live2d/claude-chan/claude-chan.model3.json" core-url=""></claude-chan>`.
 
-Hot-load (docs/HOT-LOAD.md):
+Hot-load ([HOT-LOAD.md](HOT-LOAD.md)):
 
 ```js
 window.claudeChanConfig = { renderer: 'live2d', model: 'https://example.com/live2d/claude-chan/claude-chan.model3.json' };
@@ -40,7 +40,7 @@ or `data-renderer="live2d" data-model="…" data-core-url="…"` on the loader s
 
 ## Folder layout
 
-The renderer works with any standard Cubism 4/5 runtime folder. Recommended place (not committed, see Licensing):
+The renderer works with any standard Cubism 4/5 runtime folder. Recommended place (only `claude-chan` is committed, see Licensing):
 
 ```
 assets/live2d/<name>/
@@ -52,36 +52,37 @@ assets/live2d/<name>/
   <name>.4096/texture_00.png  (folder name is whatever the Editor wrote; model3.json lists it)
   motions/*.motion3.json
   expressions/*.exp3.json
-  motions.json              optional: preset -> group/expression map (docs/ART-PIPELINE.md section 7)
+  motions.json              optional: preset -> group/expression map (ART-PIPELINE.md section 7)
 ```
 
 All paths inside `model3.json` are relative to it, so the folder can be hosted anywhere (same origin, or a server that sends CORS headers).
 
 ## How presets reach the model
 
-- **Motions.** For a preset (for example `wave`) the renderer plays, in this order: the `motions.json` entry next to the model (or the `map` passed in code); else a model motion group with the same name in any case and without `_` (`wave`, `Wave`, `ShakeHead` for `shake_head`); else the Cubism sample names (`Idle` for idle, `TapBody` for wave/happy/cheer). A preset with no group gets only the procedural head/body pose. Easiest: name the motion groups exactly like the presets: idle, wave, nod, shake_head, think, happy, surprised, bow, cheer, sleepy, typing, tea_serve, pout, wink, point.
+- **Motions.** For a preset (for example `wave`) the renderer plays, in this order: the `motions.json` entry next to the model; else a model motion group with the same name in any case and without `_` (`wave`, `Wave`, `ShakeHead` for `shake_head`); else the Cubism sample names (`Idle` for idle, `TapBody` for wave/happy/cheer). A preset with no group gets only the procedural head/body pose. Easiest: name the motion groups exactly like the presets: idle, wave, nod, shake_head, think, happy, surprised, bow, cheer, sleepy, typing, tea_serve, pout, wink, point.
 - **Whole-body stand-in.** A model without body deformers can set `"wholeBody": true` in `motions.json`: the renderer then breathes and sways the whole model from the body and head parameters, like the sprite renderer does ([ART-PIPELINE.md](ART-PIPELINE.md) section 7). The committed claude-chan model uses it.
-- **Expressions.** neutral, smile, sad, angry, blush, surprised map through `expressions` (option or `motions.json`); unmapped names are used as the model's expression name. Unknown names keep the current face.
-- **Parameters, every frame.** The engine writes the standard IDs (src/types.ts `PARAMS`): `ParamAngleX/Y/Z`, `ParamEyeLOpen/ROpen` (blink), `ParamEyeBallX/Y` (gaze), `ParamMouthOpenY` (lip-sync via `lipSync(audio)` or speech bubble), `ParamMouthForm`, `ParamBreath`, `ParamBodyAngleX/Z`, `ParamBrowLY/RY`, `ParamCheek`, `ParamArmLA/RA`, `ParamHairSway`. While a model motion plays only gaze, blink and mouth are written, so the authored head/body animation stays visible. A model without some ID just ignores it.
+- **Expressions.** neutral, smile, sad, angry, blush, surprised map through `expressions` (option or `motions.json`); unmapped names are used as the model's expression name. The option replaces the whole map of the file, it is not merged. Unknown names keep the current face.
+  Limit: the engine writes its parameters (next point) after the model's expression in every frame, so an expression cannot change them. When no model motion plays that is every ID in the list below; during a model motion it is only eye opening, gaze and `ParamMouthOpenY`. An expression therefore shows only through other parameters, or during a motion.
+- **Parameters, every frame.** The engine writes the standard IDs (src/types.ts `PARAMS`) right before each model update, so they win over the model's built-in idle motions: `ParamAngleX/Y/Z`, `ParamEyeLOpen/ROpen` (blink), `ParamEyeBallX/Y` (gaze), `ParamMouthOpenY` (lip-sync via `lipSync(audio)` or speech bubble), `ParamMouthForm`, `ParamBreath`, `ParamBodyAngleX/Z`, `ParamBrowLY/RY`, `ParamCheek`, `ParamArmLA/RA`, `ParamHairSway`. While a model motion plays only gaze, blink and mouth are written, so the authored head/body animation stays visible. A model without some ID just ignores it.
 - **Interaction** (`interactive`, default on for Live2D): the eyes and head follow the cursor (back to idle glances 2.5 s after the cursor stops), a click plays `wave` with a smile, grabbing her plays `surprised`.
 
-## Export from Cubism Editor (owner steps)
+## Export from Cubism Editor
 
 A first model (eyes and mouth rigged, from the normal sprite art) was built this way; the exact recipe, including the texture atlas and the moc3 version, is in [ART-PIPELINE.md](ART-PIPELINE.md) section 11. `node scripts/build-model-files.mjs <folder>` writes the motions and expressions and registers them in the model3.json, so step 5 below can be skipped.
 
-Cubism Editor 5.3 is installed at `E:\Program Files\Live2D Cubism 5.3\`. Menu names below are from Editor 5.x; they can differ slightly between versions.
+Menu names below are from Editor 5.x (used so far: 5.3); they can differ slightly between versions.
 
 1. Open the claude-chan model project (`.cmo3`) in the **Modeling** workspace. Check the parameter IDs: use the standard ones listed above (the Editor's default template already does).
 2. **File > Export For Runtime > Export as moc3 file…** In the dialog:
-   - moc3 version: the newest is fine with the Core from the Live2D CDN. If the browser console later says the moc version is unsupported, export again with an older version (4.x).
+   - moc3 version: *For SDK 4.0 / Cubism 4.0* is the version of the committed model, tested with the Cubism 4 framework in pixi-live2d-display. The Core from the Live2D CDN also reads newer versions; if the browser console then says the moc version is unsupported, export again with 4.x.
    - Check *Export model settings file (model3.json)*, *Export physics settings file (physics3.json)*, *Export display auxiliary file (cdi3.json)*, and the pose file if the model has one.
    - Texture: 2048 or 4096 atlas, *premultiplied alpha* left on (default).
    - Save into `assets/live2d/claude-chan/` with the file name `claude-chan`.
 3. Open the animation file (`.can3`) in the **Animation** workspace. For each scene: **File > Export For Runtime > Export as motion3.json…** into `assets/live2d/claude-chan/motions/`, file name = preset name (`wave.motion3.json`, …).
 4. Expressions: in the Animation workspace with an expression scene, **File > Export For Runtime > Export as exp3.json…** into `expressions/` (`smile.exp3.json`, …).
-5. Put the motions into groups and register the expressions in `model3.json`: open `claude-chan.model3.json` in **Cubism Viewer 5** (`CubismViewer5.exe` in the same install folder), add the motions with the group name = preset name, add the expressions, then export the model3.json again. (Alternative: write `motions.json` next to the model, docs/ART-PIPELINE.md section 7.)
-6. Check the folder: `npm run check:model -- assets/live2d/claude-chan`.
-7. Try it: `LIVE2D_MODEL_DIR=assets/live2d/claude-chan npm run test:live2d` (headless smoke), then `npm run dev` and open `http://127.0.0.1:5178/?model=/live2d/claude-chan/claude-chan.model3.json` for the visual check (the dev server serves `assets/` at the site root; leave the Core field empty to use the CDN).
+5. Put the motions into groups and register the expressions in `model3.json`: open `claude-chan.model3.json` in **Cubism Viewer 5** (`CubismViewer5.exe` in the Editor's install folder), add the motions with the group name = preset name, add the expressions, then export the model3.json again. (Alternative: write `motions.json` next to the model, ART-PIPELINE.md section 7.)
+6. Check the folder: `npm run check:model -- assets/live2d/claude-chan`. It verifies that the files named in model3.json exist, that motions.json matches the presets and expressions, and that cdi3.json has the standard parameters.
+7. Try it: `LIVE2D_MODEL_DIR=assets/live2d/claude-chan npm run test:live2d` (headless smoke), then `npm run dev` and open `http://127.0.0.1:5178/?model=/live2d/claude-chan/claude-chan.model3.json` for the visual check (the dev server serves `assets/` at the site root; add `&core=<url>` or fill the Core field for a self-hosted Core, else the CDN is used).
 
 ## Licensing
 
@@ -93,5 +94,5 @@ Cubism Editor 5.3 is installed at `E:\Program Files\Live2D Cubism 5.3\`. Menu na
 ## Testing
 
 - Unit: `npx vitest run tests/live2d-cubism.test.ts tests/live2d-puppet.test.ts`.
-- Headless smoke: `npm run build:loader`, then `LIVE2D_MODEL_DIR=<folder> [LIVE2D_CORE=<local core>] npm run test:live2d`. Without `LIVE2D_MODEL_DIR` it is skipped. It checks mount, model + canvas, a motion group starts, a mapped expression is applied, console API, drag and click reactions, the sprite fallback for a missing model and a blocked Core, and hot-load with and without Live2D. A Live2D sample model (for example Haru from github.com/Live2D/CubismWebSamples, `Samples/Resources/Haru`) can be downloaded outside the repo for this.
-- Debug: the Live2D container carries `data-l2d-motion` (last started group) and `data-l2d-expression` (last applied expression).
+- Headless smoke: `npm run build:loader`, then `LIVE2D_MODEL_DIR=<folder> [LIVE2D_CORE=<local core>] npm run test:live2d`. Without `LIVE2D_MODEL_DIR` it is skipped; `LIVE2D_EXPRESSION` picks the model expression for the `smile` check (default: the model's first). It checks mount, model + canvas, a motion group starts, a mapped expression is applied, console API, drag and click reactions, the whole-body stand-in, the sprite fallback for a missing model and a blocked Core, and hot-load with and without Live2D. A Live2D sample model (for example Haru from github.com/Live2D/CubismWebSamples, `Samples/Resources/Haru`) can be downloaded outside the repo for this.
+- Debug: the Live2D container carries `data-l2d-motion` (last started group), `data-l2d-expression` (last applied expression) and, with the whole-body stand-in, `data-l2d-body` (rotation in degrees, dx, dy, scale).

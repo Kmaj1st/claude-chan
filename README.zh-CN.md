@@ -10,7 +10,7 @@
 
 ## 功能
 
-- **完整版 = 精灵图（默认）：** 21 个 MIT 授权的动漫姿势和 15 个动作，淡入淡出切换。**简化版 = 代码绘制的替身**，只有在精灵图无法加载时才会出现，或在你主动要求时出现（热加载用 `simplified: true`，挂载时用 `renderer: 'procedural'`）。它的表情和姿势更少，没有真正的美术：没有手绘姿势（灵感、咯咯笑、欢呼、打字、讲解、离开等），没有精灵图淡入淡出，只是一个会倾斜、眨眼、动眉毛、嘴和手臂的简单人物。精灵图加载失败时控制台会警告 `claude-chan: sprites could not be loaded from <url>; showing the SIMPLIFIED code-drawn version`；`claudeChan.renderer`、`claudeChan.isSimplified` 和 `claudeChan.help()` 会告诉你当前是哪一种。
+- **完整版 = 精灵图（默认）：** 21 个 MIT 授权的动漫姿势和 15 个动作，淡入淡出切换。**简化版 = 代码绘制的替身**，只有在精灵图无法加载时才会出现，或在你主动要求时出现（热加载用 `simplified: true`，挂载时用 `renderer: 'procedural'`）。它没有真正的美术，只是一个会倾斜、眨眼、动眉毛、嘴和手臂的简单人物。`claudeChan.renderer` 会告诉你当前是哪一种。
 - 可选的 Live2D 渲染器（支持 Cubism 4/5 模型），仅在选用时才加载；加载失败时回退到精灵图。
 - 鼠标、触摸、手写笔都能拖到任意位置，也可用键盘移动；位置按站点记忆。`dock` 为 `free`（默认）或 `fixed-default`。
 - 由工具调用驱动：MCP 服务器、本地 WebSocket 中枢、postMessage 桥，或纯文本标记，如 `[motion:wave]`。
@@ -38,7 +38,7 @@ await cc.ready;
 cc.act({ motion: 'wave', expression: 'smile', say: 'Hello!' });
 ```
 
-该包暂未发布到 npm；请先运行 `npm run build`，再引入 `dist/claude-chan.js`。完整选项和框架说明见 [docs/API.md](docs/API.md)、[docs/INTEGRATION.md](docs/INTEGRATION.md)。
+该包没有发布到 npm；npm 上名为 `claude-chan` 的包是另一个项目，请不要安装它。请在本仓库运行 `npm run build`，再引入 `dist/claude-chan.js`。全部选项见 [docs/API.md](docs/API.md)；安装方式以及 React、Vue 和 SSR 说明见 [docs/INTEGRATION.md](docs/INTEGRATION.md)。
 
 ### b) 热加载到任意页面
 
@@ -48,7 +48,7 @@ cc.act({ motion: 'wave', expression: 'smile', say: 'Hello!' });
 document.head.append(Object.assign(document.createElement('script'),{src:'https://kmaj1st.github.io/claude-chan/hotload/loader.js'}))
 ```
 
-离线或测试本地改动时，运行 `npm run serve:loader`（提供 http://127.0.0.1:5179），改用 `http://127.0.0.1:5179/hotload/loader.js`。仓库公开后也可用 jsDelivr：`https://cdn.jsdelivr.net/gh/Kmaj1st/claude-chan@main/hotload/loader.js`。要移除热加载的吉祥物，运行 `claudeChan.unload()`。
+离线或测试本地改动时，运行 `npm run serve:loader`（提供 http://127.0.0.1:5179），改用 `http://127.0.0.1:5179/hotload/loader.js`。也可以用 jsDelivr：`https://cdn.jsdelivr.net/gh/Kmaj1st/claude-chan@main/hotload/loader.js`。要移除热加载的吉祥物，运行 `claudeChan.unload()`。
 
 <!-- SCREENSHOT: docs/images/hot-load.png — mascot hot-loaded on a third-party site, 1200x700 -->
 
@@ -68,19 +68,21 @@ document.head.append(Object.assign(document.createElement('script'),{src:'https:
 
 <!-- SCREENSHOT: docs/images/drag.png — mascot being dragged (lifted and tilted), 800x600 -->
 
+## 动作、表情和心情
+
 动作（稳定名称）：idle, wave, nod, shake_head, think, happy, surprised, bow, cheer, sleepy, typing, tea_serve, pout, wink, point。
 
 表情：neutral, smile, sad, angry, blush, surprised。
 
 心情：neutral, happy, sad, angry, shy, sleepy, thinking。Agent 状态：idle, listening, thinking, working, waiting, speaking, success, error, sleeping（`applyState(cc, 'thinking')` 或 `el.setState('thinking')`）。
 
-对话气泡只用 `textContent`，从不使用 `innerHTML`，最长 280 个字符。动画遵守 `prefers-reduced-motion`。
+对话气泡只用 `textContent`，从不使用 `innerHTML`。工具每个气泡最多接受 280 个字符。动画遵守 `prefers-reduced-motion`。
 
 <!-- SCREENSHOT: docs/images/bubble.png — speech bubble, 600x400 -->
 
 ## API 与命令
 
-控制器：`act`、`say`、`setMood`、`setState`、`lookAt`、`stop`、`lipSync`、`getPosition`、`setPosition`、`resetPosition`、`hide`、`show`、`toggle`、`setDock`、`relayout`、`on`、`destroy`、`ready`。详见 [docs/API.md](docs/API.md)。
+`ClaudeChan.mount()` 返回一个控制器（`act`、`say`、`setMood`、`lookAt`、`lipSync`、`setPosition`、`on`、`destroy` 等）；完整约定见 [docs/API.md](docs/API.md)。
 
 控制台命令（输入 `claudeChan.help()` 查看列表）：
 
@@ -102,7 +104,7 @@ document.head.append(Object.assign(document.createElement('script'),{src:'https:
 | MCP 服务器（stdio 或 streamable HTTP） | Claude Code 等 MCP 客户端 | [docs/MCP.md](docs/MCP.md) |
 | 本地 WebSocket 中枢（`connectHub`） | 让本地页面接收 MCP 调用 | [docs/MCP.md](docs/MCP.md) |
 | postMessage 桥 | iframe 中的页面或父框架 | [docs/API.md](docs/API.md) |
-| 文本标记，如 `[motion:wave]` | 不支持工具调用的模型 | `src/markers.ts` |
+| 文本标记，如 `[motion:wave]` | 不支持工具调用的模型 | [docs/API.md](docs/API.md#text-markers) |
 | JSON schema `schema/claude_chan_act.json` | 任何支持工具调用的 LLM API | `schema/` |
 
 ## MCP 设置
@@ -123,7 +125,7 @@ CLAUDE_CHAN_TOKEN=change-me-to-a-long-random-token node server/dist/cli.js
 
 ## 真正的 Live2D 模型
 
-把 `renderer` 设为 `live2d`，把 `model` 设为 `.model3.json` 的 URL。Cubism Core 默认从 Live2D 官方 CDN 加载，也可以用 `core-url` 指向自行托管的副本；Core 永远不随项目分发（见 [docs/LICENSES.md](docs/LICENSES.md)）。pixi.js 和 pixi-live2d-display 只在使用 Live2D 时加载。任何部分加载失败都会退回精灵图。热加载：`claudeChanConfig = { renderer: 'live2d', model: '…' }`。Cubism Editor 导出步骤和文件夹结构见 [docs/LIVE2D.md](docs/LIVE2D.md)（英文）。
+把 `renderer` 设为 `live2d`，把 `model` 设为 `.model3.json` 的 URL。Cubism Core 默认从 Live2D 官方 CDN 加载，也可以用 `core-url` 指向自行托管的副本；Core 永远不随项目分发（见 [docs/LICENSES.md](docs/LICENSES.md)）。pixi.js 和 pixi-live2d-display 只在使用 Live2D 时加载。任何部分加载失败都会退回精灵图。热加载：`claudeChanConfig = { renderer: 'live2d' }`。第一个模型由精灵图切分制成，位于 `assets/live2d/claude-chan/`，目前只绑定了眼睛和嘴。Cubism Editor 导出步骤和文件夹结构见 [docs/LIVE2D.md](docs/LIVE2D.md)（英文）。
 
 ```html
 <claude-chan renderer="live2d" model="/live2d/claude-chan/claude-chan.model3.json"></claude-chan>
@@ -133,17 +135,17 @@ CLAUDE_CHAN_TOKEN=change-me-to-a-long-random-token node server/dist/cli.js
 
 ## 嵌入其他应用
 
-Claude-chan 的设计目标是嵌入宿主应用，例如 HAPI 网页应用（一个私有宿主应用）。
+Claude-chan 的设计目标是嵌入宿主应用，例如放在聊天栏旁边。
 
-<!-- SCREENSHOT: docs/images/hapi-chan.png — mascot inside the HAPI web app, 1200x700 -->
+<!-- SCREENSHOT: docs/images/host-app.png — mascot inside a host app, 1200x700 -->
 
-打包方式、在自家界面旁设置默认位置、SSR 注意事项见 [docs/INTEGRATION.md](docs/INTEGRATION.md)。
+打包方式、在自家界面旁设置默认位置，以及 React、Vue 和 SSR 注意事项见 [docs/INTEGRATION.md](docs/INTEGRATION.md)。
 
 ## 致谢与许可
 
 - 代码：MIT，见 [LICENSE](LICENSE)。
 - `assets/chars` 中的精灵图改编自 [Chaosnap/Claude_Overdose](https://github.com/Chaosnap/Claude_Overdose)（MIT，版权归 Yuki 所有），见 [assets/chars/NOTICE.md](assets/chars/NOTICE.md)。歌曲 "INTERNET OVERDOSE"、游戏 NEEDY GIRL OVERDOSE 和 "Claude" 商标不在该许可范围内，也未包含在本项目中。
-- 不附带 Live2D Cubism Core，也没有提交任何 Live2D 模型。
+- 不附带 Live2D Cubism Core。`assets/live2d/claude-chan` 中的 Live2D 模型由同一批精灵图制成，因此同一份声明也适用于它的纹理。
 - 其余内容见 [docs/LICENSES.md](docs/LICENSES.md)。
 
 ## 参与贡献
