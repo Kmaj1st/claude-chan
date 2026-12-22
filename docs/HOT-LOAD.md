@@ -4,13 +4,20 @@ The `hotload/` folder holds ready-built, self-contained scripts. A page needs no
 change to its own code: one script tag (or a bookmark, or a userscript) adds the mascot, and `claudeChan.unload()`
 takes her off again.
 
-**Full version = sprites (default).** Every file below loads the real sprite art (21 poses, 15 motions). **Simplified version = a code-drawn stand-in** that appears only if the sprites cannot be loaded, or when you ask for it with `simplified: true`; it has fewer expressions/poses and no real art. The plain loader and the userscript fetch the sprites from the base URL (default: GitHub Pages root, also used when the loader cannot tell where it came from); the inline build embeds all 21 poses and the full motion map (nothing is missing compared with `assets/chars`). Neither hot-load build contains Live2D; with `renderer: 'live2d'` (or `data-renderer="live2d"`) they load the Cubism Core, pixi.js and pixi-live2d-display by script tag at that moment, plus the model from `model` (default `<base>/assets/live2d/claude-chan/claude-chan.model3.json`), and fall back to sprites if any of it fails ([LIVE2D.md](LIVE2D.md)). Sprite users load none of it. If the sprites fail, the console shows `claude-chan: sprites could not be loaded from <url>; showing the SIMPLIFIED code-drawn version`, and `claudeChan.renderer` is `simplified` (`claudeChan.isSimplified` true; `claudeChan.help()` prints it).
+- **Full version = sprites (default).** Every file below loads the real sprite art (21 poses, 15 motions). The plain
+  loader and the userscript fetch it from the base URL (default: GitHub Pages root, also used when the loader cannot
+  tell where it came from); the inline build embeds all of it.
+- **Simplified version = a code-drawn stand-in** that appears only if the sprites cannot be loaded, or when you ask for
+  it with `simplified: true` ([API.md](API.md#mounting)).
+- **Live2D** is not in either build. With `renderer: 'live2d'` (or `data-renderer="live2d"`, or a `model` URL) the
+  loader adds the Cubism Core, pixi.js and pixi-live2d-display by script tag at that moment, and falls back to sprites
+  if any of it fails ([LIVE2D.md](LIVE2D.md)). Sprite users load none of it.
 
 | File | What it is | Size |
 |---|---|---|
-| `hotload/loader.js` | The loader (IIFE). Loads the sprites from `<BASE>/assets/chars/`. | ~50 KB |
+| `hotload/loader.js` | The loader (IIFE). Loads the sprites from `<BASE>/assets/chars/`. | ~56 KB |
 | `hotload/claude-chan.inline.js` | The same loader with all 21 sprites embedded as `data:` URIs. Needs no network. | ~2.3 MB |
-| `hotload/claude-chan.user.js` | Userscript (Tampermonkey / Violentmonkey) that runs `loader.js`. | ~50 KB |
+| `hotload/claude-chan.user.js` | Userscript (Tampermonkey / Violentmonkey) that runs `loader.js`. | ~57 KB |
 | `hotload/claude-chan.inline.user.js` | Userscript with the inline build, for sites with a strict Content-Security-Policy. | ~2.3 MB |
 | `hotload/bookmarklet.txt` | The bookmarklet as one `javascript:` line. | <1 KB |
 | [`docs/install.html`](install.html) | The installer and guide (English / 中文): base-URL field with a live check of `loader.js`, copyable console lines, bookmarklet, userscript links, CSP help, options, console commands, troubleshooting, and a "Try it on this page" button. Live at https://kmaj1st.github.io/claude-chan/docs/install.html. | |
@@ -29,9 +36,8 @@ or over their size budget (loader 80 KB, inline build 3.5 MB).
 - **Local server (offline, or to test a change):** run `npm run serve:loader` (add `-- --port 5179` to choose the port). It serves
   `hotload/`, `assets/` and `docs/` on `http://127.0.0.1:5179/` with CORS and the Private-Network-Access header.
   Pages on `https://` sites may load scripts from `http://127.0.0.1`, because browsers treat localhost as secure.
-- **jsDelivr (alternative, only once the GitHub repository is public):**
-  `https://cdn.jsdelivr.net/gh/Kmaj1st/claude-chan@main/`. Pin a tag or commit instead of `main` for a stable
-  version, for example `@<tag>/` or `@<commit-sha>/`.
+- **jsDelivr (alternative):** `https://cdn.jsdelivr.net/gh/Kmaj1st/claude-chan@main/`. Pin a commit instead of `main`
+  for a stable version: `@<commit-sha>/` (there are no release tags yet).
 
 ## 1. Console one-liner
 
@@ -81,7 +87,7 @@ window.claudeChanConfig = {
   size: 180,                // character height in px (default 220)
   zIndex: 2147483000,       // stacking order of the overlay
   simplified: false,        // true = deliberately show the SIMPLIFIED code-drawn stand-in (default false: full sprite version)
-  renderer: 'auto',         // auto (= sprites) | sprites | simplified | live2d (sprite / procedural = old names); live2d loads its runtime lazily, see LIVE2D.md
+  renderer: 'auto',         // auto (= sprites, or live2d when model is set) | sprites (no fallback) | simplified | live2d, see API.md
   model: undefined,         // live2d: .model3.json URL (default <base>/assets/live2d/claude-chan/claude-chan.model3.json)
   coreUrl: undefined,       // live2d: Cubism Core URL (default: official Live2D CDN)
   live2dRuntime: undefined, // live2d: { pixi, live2d } UMD URLs (default: pinned jsDelivr pixi.js@6.5.10, pixi-live2d-display@0.4.0)
@@ -125,8 +131,8 @@ The full controller (`act`, `say`, `setMood`, `lookAt`, `on`, …) is at `window
 - **iframes:** the loader only mounts in the top frame, unless you set `frames: true`.
 - **Existing mascot:** if `window.claudeChan` already exists (for example, a page that embeds Claude-chan itself),
   the loader skips loading and logs a warning.
-- **Sprites fail to load** (404, blocked images, offline): she falls back to the SIMPLIFIED code-drawn (SVG) version
-  (fewer poses, no real art), warns in the console and sets `claudeChan.isSimplified`; the page sees no errors.
+- **Sprites fail to load** (404, blocked images, offline): she falls back to the SIMPLIFIED code-drawn (SVG) version,
+  warns in the console and sets `claudeChan.isSimplified`; the page sees no errors.
 
 ## Sites that block it: Content-Security-Policy and mixed content
 
@@ -169,7 +175,6 @@ Fallbacks, from easiest to most robust:
 - **Old art or behaviour after an update:** GitHub Pages lets browsers cache files for 10 minutes (`Cache-Control:
   max-age=600`). Wait or hard-refresh (Ctrl+F5). A `window.claudeChanConfig.base` you set yourself always wins over the
   base baked into the userscript.
-- **404 from jsDelivr:** jsDelivr serves only public repositories. Use the GitHub Pages base until this one is public.
 
 ## Tests
 
