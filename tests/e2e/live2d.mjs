@@ -270,11 +270,12 @@ try {
  else {
  const file = model3.FileReferences.Expressions.find((e) => e.Name === smileId)?.File;
  const own = file ? JSON.parse(readFileSync(join(modelDir, file), 'utf8')).Parameters ?? [] : [];
+ const otherId = exprs.find((e) => e.Name !== smileId)?.Name ?? null;
  const { page, log } = await newPage();
  await page.goto(url + 'blank', { waitUntil: 'networkidle0' });
- const r = await page.evaluate(async (dir, model, coreUrl, smileId) => {
+ const r = await page.evaluate(async (dir, model, coreUrl, smileId, otherId) => {
  const [{ Live2DPuppet }, { Engine }, { neutralPose, PARAMS }] = await Promise.all(['live2d', 'engine', 'types'].map((f) => import(dir + f + '.ts')));
- const p = new Live2DPuppet({ model, coreUrl, map: { expressions: { smile: smileId, sad: 'e2e-multiply', angry: 'e2e-overwrite', blush: 'e2e-add', neutral: 'e2e-none' }, motions: {} } });
+ const p = new Live2DPuppet({ model, coreUrl, map: { expressions: { smile: smileId, sad: 'e2e-multiply', angry: 'e2e-overwrite', blush: 'e2e-add', surprised: otherId ?? 'e2e-none', neutral: 'e2e-none' }, motions: {} } });
  p.element.style.cssText = 'width:300px;height:450px';
  document.body.appendChild(p.element);
  await p.init();
@@ -304,11 +305,27 @@ try {
  const out = { plain: await at('neutral', {}, 300), smile: await at('smile', {}, 1600) };
  out.cleared = await at('neutral', {}, 1600);
  out.again = await at('smile', {}, 1600);
+ // Another expression is asked for and withdrawn before its file has loaded: it must not appear later.
+ at('surprised', {}, 0);
+ await at('smile', {}, 800);
+ out.kept = em.currentExpression === em.expressions[em.getExpressionIndex(smileId)];
  for (const [name, e] of [['add', 'blush'], ['multiply', 'sad'], ['overwrite', 'angry']]) {
  out[name] = await at(e, {}, 1600);
  out[name + 'Blink'] = await at(e, blink, 200);
  out[name + 'Talk'] = await at(e, { ParamMouthOpenY: 0.6 }, 200);
  }
+ // During a model motion the expression comes on top of the motion's own values: fades in, and never adds up over frames.
+ let motionBrow = 0;
+ const added = [];
+ im.on('afterMotionUpdate', () => { motionBrow = im.coreModel.getParameterValueById('ParamBrowLY'); });
+ await at('neutral', {}, 600);
+ p.setMotion('wave');
+ out.motion = p.playingAuthoredMotion;
+ onFrame = (f) => added.push(f.ParamBrowLY - motionBrow);
+ await at('blush', {}, 1000);
+ onFrame = null;
+ p.setMotion(null);
+ out.added = { faded: added.some((v) => v > 0.02 && v < 0.48), max: Math.max(...added), last: added.at(-1) };
  // The real engine on top: one blink (at 2 s) and a spoken line while the expression is on.
  const engine = new Engine(p, { random: () => 0 });
  engine.act({ expression: 'smile', duration: 9000 });
@@ -323,7 +340,7 @@ try {
  while (performance.now() - t0 < 4000) { engine.tick(performance.now() - t0); await new Promise((res) => requestAnimationFrame(res)); }
  p.destroy();
  return { ...out, seen };
- }, '/@fs/' + root.split(String.fromCharCode(92)).join('/') + '/src/', MODEL, CORE_URL, smileId);
+ }, '/@fs/' + root.split(String.fromCharCode(92)).join('/') + '/src/', MODEL, CORE_URL, smileId, otherId);
  const near = (a, b) => Math.abs(a - b) < 0.011;
  const pick = (f, ...ids) => ids.map((id) => id.slice(5) + '=' + f[id]).join(' ');
  const EBM = ['ParamBrowLY', 'ParamEyeLOpen', 'ParamMouthOpenY'];
@@ -344,6 +361,9 @@ try {
  check('E Overwrite wins over the pose', is(r.overwrite, -0.5, 0.6, 0.3), JSON.stringify(r.overwrite));
  check('E a blink closes the eyes under every blend', ['add', 'multiply', 'overwrite'].every((n) => near(r[n + 'Blink'].ParamEyeLOpen, 0)), JSON.stringify([r.addBlink, r.multiplyBlink, r.overwriteBlink]));
  check('E lip-sync opens the mouth under every blend', near(r.addTalk.ParamMouthOpenY, 0.8) && near(r.multiplyTalk.ParamMouthOpenY, 0.6) && near(r.overwriteTalk.ParamMouthOpenY, 0.6), JSON.stringify([r.addTalk, r.multiplyTalk, r.overwriteTalk]));
+ if (otherId) check('E an expression withdrawn while it loads does not appear later', r.kept);
+ if (!r.motion) console.log('SKIP E expression during a motion (the model has no wave or TapBody group)');
+ else check('E during a model motion the expression fades in on top and does not add up', r.added.faded && near(r.added.max, 0.5) && near(r.added.last, 0.5), JSON.stringify(r.added));
  check('E engine blink and speech still move the model', r.seen.eyeMin < 0.4 && r.seen.eyeMax > r.seen.eyeMin + 0.4 && r.seen.mouthMax - r.seen.mouthMin > 0.2, JSON.stringify(r.seen));
  check('E no page errors', log.errors.length === 0, log.errors.join(' | '));
  await page.close();
