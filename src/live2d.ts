@@ -103,7 +103,23 @@ export function deviceScale(): number {
  return typeof r === 'number' && r >= 1 ? Math.min(r, 2) : 1;
 }
 
-type CoreModel = { setParameterValueById(id: string, v: number): void; getParameterValueById?(id: string): number };
+type CoreModel = {
+ setParameterValueById(id: string, v: number): void;
+ multiplyParameterValueById(id: string, v: number): void;
+ getParameterValueById(id: string): number;
+};
+
+// The part of the pixi-live2d-display 0.4.0 expression manager used here.
+type ExpressionManager = {
+ update(core: unknown, now: number): boolean;
+ getExpressionIndex(name: string): number;
+ resetExpression(): void;
+ reserveExpressionIndex: number;
+ currentExpression: unknown;
+ defaultExpression: unknown;
+};
+
+const EYES: ReadonlySet<string> = new Set(['ParamEyeLOpen', 'ParamEyeROpen']);
 
 // Whole-body stand-in for a model whose moc has no body deformers (the sprite-based model, docs/ART-PIPELINE.md
 // section 11): its motions animate ParamAngle*, ParamBodyAngle* and ParamBreath, but nothing is bound to them, so the
@@ -191,13 +207,26 @@ export class Live2DPuppet implements Puppet {
  // Apply the shared pose right before each model update so it wins over built-in idle motions.
  model.internalModel.on('beforeModelUpdate', () => this.apply());
  this.model = model;
+ // Absent when the model has no expressions.
+ this.expressions = (model.internalModel as unknown as { motionManager?: { expressionManager?: ExpressionManager } }).motionManager?.expressionManager ?? null;
+ if (this.expressions) this.deferExpression(this.expressions);
  await this.loadMotionMap();
  if (this.opts.map?.wholeBody ?? this.fileWholeBody) this.enableWholeBody();
  // render() may have run before the model loaded: apply the pending expression now.
- if (this.lastExpression) {
- const pending = (this.opts.map?.expressions ?? this.fileExpressions)?.[this.lastExpression] ?? this.lastExpression;
- this.callExpression(model, pending).catch(() => { /* unknown id */ });
+ if (this.lastExpression) this.showExpression(model, this.lastExpression);
  }
+
+ private expressions: ExpressionManager | null = null;
+ private blendExpression: (() => void) | null = null;
+
+ // The library blends the model expression in before beforeModelUpdate, where the shared pose would erase it.
+ // Its update is held back here and run by apply(), on top of the pose.
+ private deferExpression(manager: ExpressionManager): void {
+ const update = manager.update.bind(manager);
+ manager.update = (core, now) => {
+ this.blendExpression = () => { update(core, now); };
+ return false;
+ };
  }
 
  // Optional motions.json next to the model3.json (docs/ART-PIPELINE.md section 7). Without it no preset motions play.
@@ -223,12 +252,9 @@ export class Live2DPuppet implements Puppet {
  private applyWholeBody(core: CoreModel): void {
  const m = this.model;
  const l = this.layout;
- const pose = this.pose;
- if (!m || !l || !pose) return;
- // An authored model motion writes the parameters itself; otherwise they are the shared procedural pose.
- const read = (id: (typeof WHOLE_BODY_PARAMS)[number]): number =>
-  (this.authoredMotion && typeof core.getParameterValueById === 'function' ? core.getParameterValueById(id) : pose[id]);
- const values = Object.fromEntries(WHOLE_BODY_PARAMS.map((id) => [id, read(id)])) as Record<(typeof WHOLE_BODY_PARAMS)[number], number>;
+ if (!m || !l) return;
+ // The Core holds the final values: the authored motion or the shared pose, with the expression on top.
+ const values = Object.fromEntries(WHOLE_BODY_PARAMS.map((id) => [id, core.getParameterValueById(id)])) as Record<(typeof WHOLE_BODY_PARAMS)[number], number>;
  const t = wholeBodyTransform(values, this.opts.reducedMotion === true);
  m.rotation = t.rotation * Math.PI / 180;
  m.scale.set(l.fit * WHOLE_BODY_FIT * t.scale);
@@ -281,9 +307,25 @@ export class Live2DPuppet implements Puppet {
  this.pose = pose;
  if (expression !== this.lastExpression) {
  this.lastExpression = expression;
- const id = (this.opts.map?.expressions ?? this.fileExpressions)?.[expression] ?? expression;
- if (this.model) this.callExpression(this.model, id).catch(() => { /* unknown expression id: keep current face */ });
+ if (this.model) this.showExpression(this.model, expression);
  }
+ }
+
+ private showExpression(model: NonNullable<Live2DPuppet['model']>, expression: Expression): void {
+ const id = (this.opts.map?.expressions ?? this.fileExpressions)?.[expression] ?? expression;
+ const manager = this.expressions;
+ const known = !!manager && manager.getExpressionIndex(id) >= 0;
+ // Drop an earlier expression whose file is still loading, else it would replace this newer choice when it arrives.
+ if (manager && (known || expression === 'neutral')) manager.reserveExpressionIndex = -1;
+ if (manager && !known && expression === 'neutral') {
+ // The model has no neutral expression: fade the last one out. resetExpression() alone keeps currentExpression, and
+ // the library would then ignore a request for that same expression.
+ manager.currentExpression = manager.defaultExpression;
+ manager.resetExpression();
+ delete this.element.dataset.l2dExpression;
+ return;
+ }
+ this.callExpression(model, id).catch(() => { /* unknown expression id: keep current face */ });
  }
 
  // A synchronous throw from expression() becomes a rejection, so callers keep the current face.
@@ -300,10 +342,20 @@ export class Live2DPuppet implements Puppet {
 
  private apply(): void {
  const core = this.model?.internalModel.coreModel as unknown as CoreModel | undefined;
- if (!core || !this.pose) return;
+ if (!core) return;
+ const pose = this.pose;
+ const blend = this.blendExpression;
+ if (!pose) { blend?.(); return; }
  for (const id of PARAMS) {
  if (this.authoredMotion && !DURING_MOTION.has(id)) continue;
- core.setParameterValueById(id, this.pose[id]);
+ core.setParameterValueById(id, blend && EYES.has(id) ? 1 : pose[id]);
+ }
+ if (blend) {
+ blend();
+ // Blink and lip-sync stay alive under any expression: it shapes the open eye, which the pose then closes, and the
+ // mouth opens at least as far as the speech needs.
+ for (const id of EYES) core.multiplyParameterValueById(id, pose[id as keyof Pose]);
+ if (core.getParameterValueById('ParamMouthOpenY') < pose.ParamMouthOpenY) core.setParameterValueById('ParamMouthOpenY', pose.ParamMouthOpenY);
  }
  if (this.wholeBody) this.applyWholeBody(core);
  }

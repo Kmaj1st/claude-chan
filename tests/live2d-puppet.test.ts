@@ -18,6 +18,7 @@ const h = vi.hoisted(() => {
  fail: false,
  size: [100, 200] as [number, number],
  scaled: [] as number[],
+ manager: undefined as unknown,
  };
  return state;
 });
@@ -47,7 +48,13 @@ vi.mock('pixi-live2d-display/cubism4', () => ({
  destroy: () => { m.destroyed = true; },
  internalModel: {
  on: (name: string, fn: () => void) => { m.handlers[name] = fn; },
- coreModel: { setParameterValueById: (id: string, v: number) => { m.set.push([id, v]); } },
+ coreModel: {
+ values: {} as Record<string, number>,
+ setParameterValueById(id: string, v: number) { m.set.push([id, v]); this.values[id] = v; },
+ multiplyParameterValueById(id: string, v: number) { this.values[id] = (this.values[id] ?? 0) * v; },
+ getParameterValueById(id: string) { return this.values[id] ?? 0; },
+ },
+ motionManager: { expressionManager: h.manager },
  },
  };
  h.model = m;
@@ -65,7 +72,7 @@ function fakeEl(): Record<string, unknown> {
 }
 
 beforeEach(() => {
- h.model = null; h.appDestroyed = 0; h.gate = null; h.fromCalled = false; h.fail = false; h.size = [100, 200]; h.scaled = [];
+ h.model = null; h.appDestroyed = 0; h.gate = null; h.fromCalled = false; h.fail = false; h.size = [100, 200]; h.scaled = []; h.manager = undefined;
  vi.stubGlobal('window', { Live2DCubismCore: {} });
  vi.stubGlobal('document', { createElement: fakeEl, head: { appendChild: () => {} } });
 });
@@ -114,6 +121,31 @@ describe('Live2DPuppet', () => {
  p.render(pose, 'neutral');
  h.model!.handlers['beforeModelUpdate']!();
  expect(h.model!.set.length).toBeGreaterThan(0);
+ });
+
+ it('blends the model expression on top of the pose, and keeps blink and lip-sync alive under it', async () => {
+ type Core = { values: Record<string, number>; setParameterValueById(id: string, v: number): void };
+ const manager = {
+ reserveExpressionIndex: -1,
+ getExpressionIndex: () => 0,
+ update: (core: Core) => {
+ for (const [id, v] of [['ParamBrowLY', -0.5], ['ParamEyeLOpen', 0.6], ['ParamMouthOpenY', 0.3]] as const) core.setParameterValueById(id, v);
+ return true;
+ },
+ };
+ h.manager = manager;
+ const p = new Live2DPuppet({ model: '/m.model3.json' });
+ await p.init();
+ const core = (h.model as unknown as { internalModel: { coreModel: Core } }).internalModel.coreModel;
+ // Same order as the library: expression first, beforeModelUpdate last.
+ const frame = (over: object): Record<string, number> => {
+ p.render({ ...neutralPose(), ...over }, 'sad');
+ manager.update(core);
+ h.model!.handlers['beforeModelUpdate']!();
+ return core.values;
+ };
+ expect(frame({ ParamAngleX: 7 })).toMatchObject({ ParamAngleX: 7, ParamBrowLY: -0.5, ParamEyeLOpen: 0.6, ParamMouthOpenY: 0.3 });
+ expect(frame({ ParamEyeLOpen: 0, ParamMouthOpenY: 0.8 })).toMatchObject({ ParamBrowLY: -0.5, ParamEyeLOpen: 0, ParamMouthOpenY: 0.8 });
  });
 
  it('plays the model motion that the motion map assigns to a preset', async () => {
